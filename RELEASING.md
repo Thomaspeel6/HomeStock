@@ -71,6 +71,16 @@ it. See TODOS.md for what is left.
 
 ## Cutting an MCP server release
 
-Tag `v<version>`. `.github/workflows/release.yml` builds the wheel and publishes
-it to PyPI through trusted publishing — no tokens stored. That workflow has
-never actually run; the first tag will be its first test.
+1. Set the version in `pyproject.toml` and `homestock/__init__.py`, then run
+   `uv lock`. The workflow refuses a tag that does not match.
+2. Tag `v<version>`. `.github/workflows/release.yml` builds the wheel and
+   publishes it to PyPI through trusted publishing — no tokens stored.
+
+PyPI has to know the publisher first. Once, at
+<https://pypi.org/manage/account/publishing/>, add a pending publisher: project
+`homestock-mcp`, owner `Thomaspeel6`, repository `HomeStock`, workflow
+`release.yml`, environment `pypi`. Without it the upload fails with
+`invalid-publisher`, which is how the v0.2.0 run failed.
+
+Do not re-run the v0.2.0 release: that tag's package still says 0.1.0. The
+first PyPI release needs a new version and a new tag.

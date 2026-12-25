@@ -46,21 +46,41 @@ jobs:
       # instructions are written against these exact names.
       - name: Tools, prompts and resources are all served
         run: |
-          { printf '%s\n' \
-            '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"ci","version":"0"}}}' \
-            '{"jsonrpc":"2.0","method":"notifications/initialized"}' \
-            '{"jsonrpc":"2.0","id":2,"method":"tools/list"}' \
-            '{"jsonrpc":"2.0","id":3,"method":"prompts/list"}' \
-            '{"jsonrpc":"2.0","id":4,"method":"resources/templates/list"}' \
-            '{"jsonrpc":"2.0","id":5,"method":"resources/read","params":{"uri":"homestock://recipes/tesco"}}'; \
-            sleep 2; } \
-          | uv run python -m homestock 2>/dev/null \
-          | python3 -c "
-          import json,sys
-          got={}
-          for line in sys.stdin:
-              m=json.loads(line)
-              if 'id' in m: got[m['id']]=m.get('result')
+          uv run python - <<'PY'
+          import json, subprocess, sys, threading
+          # Keep stdin open until every reply is in. Closing it after a fixed
+          # sleep made this a race: a slow runner shut the server down before
+          # it had answered, and the job failed with a KeyError.
+          requests = [
+              (1, 'initialize', {'protocolVersion': '2025-06-18', 'capabilities': {},
+                                 'clientInfo': {'name': 'ci', 'version': '0'}}),
+              (2, 'tools/list', {}),
+              (3, 'prompts/list', {}),
+              (4, 'resources/templates/list', {}),
+              (5, 'resources/read', {'uri': 'homestock://recipes/tesco'}),
+          ]
+          server = subprocess.Popen([sys.executable, '-m', 'homestock'], text=True,
+                                    stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+          watchdog = threading.Timer(60, server.kill)
+          watchdog.start()
+          def send(message):
+              server.stdin.write(json.dumps({'jsonrpc': '2.0', **message}) + '\n')
+              server.stdin.flush()
+          got = {}
+          for id_, method, params in requests:
+              send({'id': id_, 'method': method, 'params': params})
+              while id_ not in got:
+                  line = server.stdout.readline()
+                  assert line, f'server exited or timed out before answering {method}'
+                  m = json.loads(line)
+                  if 'id' in m:
+                      assert 'error' not in m, m
+                      got[m['id']] = m['result']
+              if method == 'initialize':
+                  send({'method': 'notifications/initialized'})
+          watchdog.cancel()
+          server.stdin.close()
+          server.wait(timeout=10)
           tools=sorted(t['name'] for t in got[2]['tools'])
           expected=['add_alias','add_capture','add_items','check_recipe','consume_items','correct_stock',
                     'discard_item','get_events','get_expiring_soon','get_health','get_stock','list_aliases',
@@ -71,7 +91,7 @@ jobs:
           assert [t['uriTemplate'] for t in got[4]['resourceTemplates']]==['homestock://recipes/{retailer}']
           assert 'sender_domains' in got[5]['contents'][0]['text']
           print('MCP surface OK:', len(tools), 'tools, 2 prompts, recipes readable')
-          "
+          PY
 
       # prompts/ and recipes/ are served over MCP, so a wheel without them is
       # a broken install that looks fine until an agent asks for one.

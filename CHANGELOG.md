@@ -10,6 +10,19 @@ called out here in capital letters.
 
 ## [Unreleased]
 
+### Fixed
+
+- **Receipt lines without a `line_no` no longer collide.** They all defaulted
+  to 0, so the first was recorded and the rest reported as `ignored`. Each now
+  takes its position in the list, and two lines claiming the same number in one
+  call are rejected with a reason rather than dropped.
+- `add_items` and `add_capture` declare their accepted `source` and `kind`
+  values in the tool schema, so a model no longer has to guess them.
+- The package version matches the release. v0.2.0 shipped still calling itself
+  0.1.0; the release workflow now refuses a tag that disagrees.
+
+## [0.2.0] — 2026-11-09
+
 ### Added
 
 - **A pantry window.** `homestock-ui` serves a local page showing what to buy,

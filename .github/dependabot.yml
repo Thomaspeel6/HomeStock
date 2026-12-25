@@ -9,3 +9,7 @@ updates:
     directory: "/"
     schedule:
       interval: monthly
+    ignore:
+      # mcp 2.x is a migration, not a bump (see TODOS.md); pyproject pins <2.
+      - dependency-name: mcp
+        update-types: ["version-update:semver-major"]

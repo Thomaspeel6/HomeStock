@@ -1,6 +1,6 @@
 [project]
 name = "homestock-mcp"
-version = "0.1.0"
+version = "0.2.0"
 description = "Local-first household inventory. Reads your shopping receipts, tells you what you have and what to buy. One file on your computer, zero cloud."
 readme = "README.md"
 license = { text = "FSL-1.1-MIT" }
