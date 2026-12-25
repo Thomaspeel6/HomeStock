@@ -10,6 +10,8 @@ called out here in capital letters.
 
 ## [Unreleased]
 
+## [0.2.1] — 2026-12-25
+
 ### Fixed
 
 - **Receipt lines without a `line_no` no longer collide.** They all defaulted
