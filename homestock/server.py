@@ -26,6 +26,7 @@ import statistics
 from datetime import UTC, date, datetime, timedelta
 from itertools import pairwise
 from pathlib import Path
+from typing import Literal
 
 from mcp.server.fastmcp import FastMCP
 
@@ -458,14 +459,22 @@ mcp = FastMCP("homestock")
 @mcp.tool()
 def add_items(
     items: list[dict],
-    source: str,
+    source: Literal["email", "manual", "photo", "barcode", "loyalty"],
     source_ref: str,
     purchased_at: str | None = None,
     location: str | None = None,
 ) -> dict:
     """Record a purchase (one receipt). Idempotent per (source_ref, line_no).
 
-    Each item: {name, quantity, unit, price?, category?, line_no}.
+    Use this whenever the user tells you what they bought ("I just bought 2
+    milk, bread and 6 eggs"): source='manual', one item per thing, and call it
+    straight away — do not park it with add_capture first.
+
+    Each item: {name, quantity, unit, price?, category?, line_no?}.
+    unit is one of unit/g/kg/ml/l/pack; use 'unit' for countable things.
+    line_no numbers the lines of one receipt from 0, and defaults to the
+    item's position in the list. To fix rejected lines, resend the whole
+    receipt: lines already recorded come back as 'ignored', which is safe.
 
     source, and whether purchased_at is required:
       'email'   a receipt email          — REQUIRED, the receipt carries a date
@@ -494,9 +503,21 @@ def add_items(
 
     inserted = ignored = 0
     rejected: list[dict] = []
+    claimed: set[int] = set()
     with get_db() as conn:
-        for it in items:
-            line_no = it.get("line_no", 0)
+        for position, it in enumerate(items):
+            # An unnumbered line takes its position. Defaulting every one to 0
+            # made a whole receipt collide on (source_ref, 0): the first line
+            # went in and the rest were silently "ignored" as duplicates.
+            line_no = it.get("line_no")
+            if line_no is None:
+                line_no = position
+            # Two lines of one call sharing a number are two purchases, not a
+            # re-ingest; letting the index "ignore" the second would lose it.
+            if line_no in claimed:
+                rejected.append({"line_no": line_no, "reason": f"line_no {line_no} is already used by an earlier line in this call — number every line uniquely, or none of them"})
+                continue
+            claimed.add(line_no)
             name = _resolve(conn, str(it.get("name", "")))
             qty = it.get("quantity")
             unit = it.get("unit")
@@ -918,10 +939,16 @@ def list_aliases(item: str | None = None) -> list[dict]:
 
 
 @mcp.tool()
-def add_capture(kind: str, text: str | None = None, path: str | None = None,
+def add_capture(kind: Literal["receipt_photo", "barcode", "note"],
+                text: str | None = None, path: str | None = None,
                 device: str | None = None, mime: str | None = None) -> dict:
-    """Put something in the inbox to be read later: a photographed paper
-    receipt, a scanned barcode, or a typed note ("2 milk, bread, 6 eggs").
+    """Put something in the inbox to be read LATER, unread: a photographed
+    paper receipt ('receipt_photo'), a scanned barcode ('barcode'), or a note
+    typed on a device that cannot interpret it ('note').
+
+    Not for a purchase you can already read. If the user tells you what they
+    bought, call add_items directly — a capture is not stock, and parking a
+    sentence you understood only delays it.
 
     Capture and reading are deliberately separate. Capturing must work
     instantly, offline, one-handed, in a shop — reading needs a model. This is
