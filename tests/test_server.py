@@ -681,3 +681,49 @@ def test_an_overdue_item_reports_how_overdue_it_is():
     s = get_stock("bread")
     assert s["days_over"] == 3
     assert round(s["cycle_position"], 2) == round(10 / 7, 2)
+
+
+def test_enumerated_arguments_are_declared_in_the_tool_schema():
+    """A model only sees the schema. 'kind' and 'source' typed as bare strings
+    let one invent kind='text'; the schema must list the same values the
+    server accepts, and must not drift from them."""
+    tools = {t.name: t.parameters for t in server.mcp._tool_manager.list_tools()}
+    assert tuple(tools["add_capture"]["properties"]["kind"]["enum"]) == server.VALID_CAPTURE_KINDS
+    assert set(tools["add_items"]["properties"]["source"]["enum"]) == set(server.VALID_SOURCES)
+
+
+def test_unnumbered_lines_take_their_position_instead_of_colliding():
+    """Seen with a real model: three items sent without line_no all defaulted
+    to 0, so after one bad-unit retry the receipt held milk and nothing else,
+    with the rest reported as 'ignored'. Resending the corrected receipt must
+    land the lines that were rejected the first time."""
+    first = add_items(items=[{"name": "milk", "quantity": 2, "unit": "unit"},
+                             {"name": "bread", "quantity": 1, "unit": "loaf"},
+                             {"name": "eggs", "quantity": 6, "unit": "count"}],
+                      source="manual", source_ref="manual:tesco:2026-11-13")
+    assert first["inserted"] == 1
+    assert [x["line_no"] for x in first["rejected"]] == [1, 2]
+
+    retry = add_items(items=[{"name": "milk", "quantity": 2, "unit": "unit"},
+                             {"name": "bread", "quantity": 1, "unit": "unit"},
+                             {"name": "eggs", "quantity": 6, "unit": "unit"}],
+                      source="manual", source_ref="manual:tesco:2026-11-13")
+    assert (retry["inserted"], retry["ignored"], retry["rejected"]) == (2, 1, [])
+    assert {i["name"] for i in get_stock()} >= {"milk", "bread", "eggs"}
+
+
+def test_two_lines_sharing_a_number_are_rejected_not_silently_dropped():
+    """'ignored' means "already recorded". A second line claiming a number
+    used earlier in the same call is a different thing: calling it ignored
+    would lose a purchase and report success."""
+    mixed = add_items(items=[{"name": "milk", "quantity": 1, "unit": "unit", "line_no": 1},
+                             {"name": "bread", "quantity": 1, "unit": "unit"}],
+                      source="manual", source_ref="manual:tesco:mixed")
+    assert (mixed["inserted"], mixed["ignored"]) == (1, 0)
+    assert mixed["rejected"][0]["line_no"] == 1
+    assert "line_no 1" in mixed["rejected"][0]["reason"]
+
+    fixed = add_items(items=[{"name": "milk", "quantity": 1, "unit": "unit", "line_no": 1},
+                             {"name": "bread", "quantity": 1, "unit": "unit", "line_no": 2}],
+                      source="manual", source_ref="manual:tesco:mixed")
+    assert (fixed["inserted"], fixed["ignored"], fixed["rejected"]) == (1, 1, [])
